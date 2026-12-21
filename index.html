@@ -224,6 +224,33 @@ input[type="date"].input::-webkit-date-and-time-value, input[type="time"].input:
 }
 .start-count b { font: 600 34px/1 var(--num); font-variant-numeric: tabular-nums; }
 .start-count small { color: var(--ink-2); font-size: 13px; line-height: 1.1; white-space: nowrap; }
+.start-row.is-next { border-color: var(--ink); }
+.next-tag {
+  align-self: flex-start; margin-bottom: 3px; padding: 3px 8px 2px; border-radius: 6px;
+  background: var(--ink); color: #000; font: 600 14px/1 var(--num); letter-spacing: .02em;
+}
+.split-pick {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; min-height: 56px; margin-bottom: 14px; padding: 8px 16px;
+  border-radius: 14px; background: var(--pressed); color: var(--ink); text-align: left;
+}
+.split-pick:active { filter: brightness(1.3); }
+.split-pick-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.split-pick-main small { color: var(--ink-2); font-size: 13px; line-height: 1; }
+.split-pick-main b { font: 600 22px/1.1 var(--num); overflow-wrap: anywhere; }
+.split-pick-go { flex: none; font: 600 18px/1 var(--num); text-decoration: underline; text-underline-offset: 3px; }
+.split-title { overflow-wrap: anywhere; }
+.split-sub { margin: -6px 0 14px; }
+.split-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 26px; }
+.split-actions .btn-primary { grid-column: 1 / -1; }
+.split-help { margin-top: 18px; }
+.split-choice { min-height: 64px; }
+.split-on { flex: none; border-color: var(--ink); background: var(--ink); color: #000; }
+.check-row { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 17px; }
+.check-in { width: 24px; height: 24px; accent-color: #fff; }
+select.select-in { -webkit-appearance: none; appearance: none; text-align: left; padding-right: 40px;
+  background-image: linear-gradient(45deg, transparent 50%, #c3c2b7 50%), linear-gradient(135deg, #c3c2b7 50%, transparent 50%);
+  background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
 #log-form { margin-top: 14px; }
 /* Exercise rows with move buttons, in the routine editor */
 .item-row { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--rule); }
@@ -736,7 +763,7 @@ button.row:focus-visible { outline-offset: -3px; }
         <button type="button" id="next-btn" class="btn btn-primary btn-block" hidden><span></span></button>
       </div>
     </section>
-    <section id="view-routines" class="view" aria-label="Routines" hidden><div class="scroll" id="routines-body"></div></section>
+    <section id="view-routines" class="view" aria-label="Splits" hidden><div class="scroll" id="routines-body"></div></section>
     <section id="view-history" class="view" aria-label="History" hidden><div class="scroll" id="history-body"></div></section>
     <section id="view-settings" class="view" aria-label="Settings" hidden><div class="scroll" id="settings-body"></div></section>
   </main>
@@ -744,7 +771,7 @@ button.row:focus-visible { outline-offset: -3px; }
   <nav id="tabs" aria-label="Sections">
     <button type="button" data-tab="start" aria-current="page"><span>Start</span></button>
     <button type="button" data-tab="log"><span>Log</span></button>
-    <button type="button" data-tab="routines"><span>Routines</span></button>
+    <button type="button" data-tab="routines"><span>Splits</span></button>
     <button type="button" data-tab="history"><span>History</span></button>
     <button type="button" data-tab="settings"><span>Settings</span></button>
   </nav>
@@ -1001,7 +1028,22 @@ function normRoutine(r) {
   const items = (Array.isArray(r.items) ? r.items : []).map(normItem).filter(Boolean);
   if (!name || !items.length) return null;
   const createdAt = Number.isFinite(r.createdAt) ? r.createdAt : Date.now();
-  return { id: cleanText(r.id, 64) || uid(), name, items, createdAt, updatedAt: Number.isFinite(r.updatedAt) ? r.updatedAt : createdAt };
+  return { id: cleanText(r.id, 64) || uid(), name, items, createdAt, updatedAt: Number.isFinite(r.updatedAt) ? r.updatedAt : createdAt, splitId: cleanText(r.splitId, 64) };
+}
+/* Splits were added in 1.6. A split is a set of workouts done in turn, like a 4 day cycle or a month long program.
+   Every workout (routine) belongs to one split. Data from before 1.6 has none, so all of its workouts go into one split. */
+const DEFAULT_SPLIT = 'My split';
+function normSplit(sp) {
+  if (!sp || typeof sp !== 'object') return null;
+  const name = cleanText(sp.name, 40);
+  if (!name) return null;
+  return { id: cleanText(sp.id, 64) || uid(), name, createdAt: Number.isFinite(sp.createdAt) ? sp.createdAt : Date.now() };
+}
+function fixSplits(st) {
+  if (!st.splits.length) st.splits.push({ id: uid(), name: DEFAULT_SPLIT, createdAt: Date.now() });
+  const ids = new Set(st.splits.map(sp => sp.id));
+  if (!ids.has(st.activeSplit)) st.activeSplit = st.splits[0].id;
+  for (const r of st.routines) if (!ids.has(r.splitId)) r.splitId = st.activeSplit;
 }
 function normTypes(list) {
   const out = [], seen = new Set();
@@ -1102,7 +1144,10 @@ function normState(raw) {
     calGoals: normGoals(src.calGoals),
     weights: normWeights(src.weights),
     mealPresets: normPresets(src.mealPresets),
+    splits: (Array.isArray(src.splits) ? src.splits : []).map(normSplit).filter(firstOfId),
+    activeSplit: cleanText(src.activeSplit, 64),
   };
+  fixSplits(state);
   if (!state.types.some(t => t.name === state.settings.lastType)) state.settings.lastType = state.types[0].name;
   return state;
 }
@@ -1127,7 +1172,7 @@ function save() {
 /* ---------- Reading the log ---------- */
 const strengthName = () => (S.types.find(t => t.name === 'Strength') || S.types.find(t => t.mode === 'reps') || { name: 'Strength' }).name;
 const hasDistance = () => !S.settings.strengthOnly || S.entries.some(e => e.mode === 'dist');
-const dataSummary = st => `${count(st.entries.length, 'entry', 'entries')}, ${count(st.routines.length, 'routine')}, ${count(st.events.length, 'event')}, ${count(st.meals.length, 'meal')} and ${count(st.weights.length, 'weigh-in')}`;
+const dataSummary = st => `${count(st.entries.length, 'entry', 'entries')}, ${count(st.routines.length, 'workout')}, ${count(st.events.length, 'event')}, ${count(st.meals.length, 'meal')} and ${count(st.weights.length, 'weigh-in')}`;
 const timesDone = id => S.workouts.filter(w => w.routineId === id).length;
 const lastDone = id => S.workouts.filter(w => w.routineId === id).map(w => w.date).sort().pop() || '';
 function recordWorkout(routineId, name, date) {
@@ -1596,7 +1641,7 @@ function renderLogged() {
   fill($('#logged-list'),
     list.length ? typeGroups(list, editEntry) : !session && h('p', { class: 'muted', text: 'Nothing yet. What you log shows up here.' }),
     list.length > 0 && !session && h('div', { class: 'actions' },
-      h('button', { type: 'button', class: 'btn btn-block', onclick: () => routineSheet(null, list.map(toItem)) }, 'Save as routine')));
+      h('button', { type: 'button', class: 'btn btn-block', onclick: () => routineSheet(null, list.map(toItem)) }, 'Save as workout')));
 }
 function submitLog(ev) {
   ev.preventDefault();
@@ -1755,27 +1800,32 @@ function renderStart() {
     return;
   }
   body.className = 'scroll';
+  const sp = activeSplit(), list = splitRoutines(sp.id), next = list.length > 1 ? nextUp(sp.id) : null;
   fill(body,
     h('div', { class: 'title-row' },
       h('h1', { class: 'title', text: 'Pick a workout' }),
       h('button', { type: 'button', class: 'btn btn-small', onclick: () => { pickOpen = false; renderStart(); } }, 'Back')),
+    h('button', { type: 'button', class: 'split-pick', 'aria-label': `Split: ${sp.name}. Change split`, onclick: () => { if (Date.now() - pickAt > 400) splitPicker(); } },
+      h('span', { class: 'split-pick-main' }, h('small', { text: 'Split' }), h('b', { text: sp.name })),
+      h('span', { class: 'split-pick-go', text: 'Change' })),
     logDate !== today() && h('p', { class: 'muted start-note', text: `Logging ${targetText()}.` }),
-    S.routines.length
-      ? h('div', { class: 'start-list' }, S.routines.map(r => {
-          const n = timesDone(r.id), last = lastDone(r.id);
+    list.length
+      ? h('div', { class: 'start-list' }, list.map(r => {
+          const n = timesDone(r.id), last = lastDone(r.id), isNext = r === next;
           return h('button', {
-            type: 'button', class: 'start-row', 'aria-label': `Start ${r.name}. Done ${count(n, 'time')}.`,
+            type: 'button', class: `start-row${isNext ? ' is-next' : ''}`, 'aria-label': `Start ${r.name}.${isNext ? ' Next up.' : ''} Done ${count(n, 'time')}.`,
             onclick: () => { if (Date.now() - pickAt > 400) startWorkout(r); },      // the second half of a double tap on Start lands here
           },
             h('span', { class: 'start-main' },
+              isNext && h('span', { class: 'next-tag', text: 'Next up' }),
               h('span', { class: 'start-name', text: r.name }),
               h('span', { class: 'row-sub', text: `${count(r.items.length, 'exercise')}${last ? `, last done ${whenText(last)}` : ''}` })),
             h('span', { class: 'start-count' }, h('b', { text: String(n) }), h('small', { text: n === 1 ? 'time done' : 'times done' })));
         }))
-      : [h('p', { class: 'muted', text: 'No workouts saved yet.' }),
+      : [h('p', { class: 'muted', text: 'No workouts in this split yet.' }),
          h('div', { class: 'actions actions-tight' },
-           h('button', { type: 'button', class: 'btn btn-primary btn-block', onclick: addStarters }, 'Add starter workouts'),
-           h('button', { type: 'button', class: 'btn btn-block', onclick: () => { show('routines'); routineSheet(null); } }, 'Build my own'))]);
+           h('button', { type: 'button', class: 'btn btn-primary btn-block', onclick: () => { openSplit = sp.id; show('routines'); routineSheet(null, null, sp.id); } }, 'Add a workout'),
+           !S.routines.length && h('button', { type: 'button', class: 'btn btn-block', onclick: () => addStarters(sp.id) }, 'Add starter workouts'))]);
 }
 function openPick() {
   pickOpen = true;
@@ -1840,53 +1890,180 @@ function logSheet(row) {
     ],
   });
 }
-function addStarters() {
+function addStarters(splitId) {
   const type = strengthName();
   const now = Date.now();
-  const fresh = STARTERS.filter(([name]) => !S.routines.some(r => sameName(r.name, name))).map(([name, list], i) => ({
-    id: uid(), name, createdAt: now + i, updatedAt: now + i,
+  const into = S.splits.some(sp => sp.id === splitId) ? splitId : activeSplit().id;
+  const fresh = STARTERS.filter(([name]) => !splitRoutines(into).some(r => sameName(r.name, name))).map(([name, list], i) => ({
+    id: uid(), name, createdAt: now + i, updatedAt: now + i, splitId: into,
     items: list.map(([exercise, sets, reps]) => ({ type, mode: 'reps', exercise, weight: null, sets, reps, distance: null, duration: null, notes: '' })),
   }));
-  if (!fresh.length) { toast('Those workouts are already in your routines.'); return; }
+  if (!fresh.length) { toast('Those workouts are already in this split.'); return; }
   S.routines.push(...fresh);
   save(); refresh();
   const ids = new Set(fresh.map(r => r.id));
   toast(`Added ${fresh.map(r => r.name).join(', ')}.`, { undo: () => { S.routines = S.routines.filter(r => !ids.has(r.id)); save(); refresh(); } });
 }
 
-/* ---------- Routines tab ---------- */
-function renderRoutines() {
-  const head = h('div', { class: 'title-row' },
-    h('h1', { class: 'title', text: 'Routines' }),
-    S.routines.length > 0 && h('button', { type: 'button', class: 'btn btn-small', onclick: () => routineSheet(null) }, 'New routine'));
-  if (!S.routines.length) {
-    fill($('#routines-body'), head,
-      emptyState('No routines yet', 'A routine is a workout you pick before you train, like Push day. It lists the exercises to do, and you check them off as you log.', 'Add starter workouts', addStarters),
-      h('button', { type: 'button', class: 'btn btn-block', onclick: () => routineSheet(null) }, 'Build my own'),
-      h('p', { class: 'muted starter-note', text: 'The starters are Push, Pull, Leg and Arm day with common exercises. Change them to match your program.' }));
-    return;
-  }
-  const missing = STARTERS.some(([name]) => !S.routines.some(r => sameName(r.name, name)));
-  fill($('#routines-body'), head,
-    S.routines.map(r => {
-      const running = !!session && session.routineId === r.id;
-      return h('section', { class: 'routine' },
-        h('div', { class: 'day-head' }, h('h2', { text: r.name }),
-          S.routines.length > 1 && h('span', { class: 'head-tools' },
-            h('button', { type: 'button', class: 'icon-btn move', 'aria-label': `Move ${r.name} up`, disabled: S.routines[0] === r, onclick: () => moveRoutine(r, -1) }, icon('up')),
-            h('button', { type: 'button', class: 'icon-btn move', 'aria-label': `Move ${r.name} down`, disabled: S.routines[S.routines.length - 1] === r, onclick: () => moveRoutine(r, 1) }, icon('down')))),
-        h('p', { class: 'muted plan-count', text: timesDone(r.id) ? `Done ${count(timesDone(r.id), 'time')}, last ${whenText(lastDone(r.id))}` : 'Not done yet' }),
-        typeGroups(r.items),
-        h('div', { class: 'routine-actions' },
-          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => (running ? show('log') : startWorkout(r)) }, running ? 'Resume workout' : 'Start workout'),
-          h('button', { type: 'button', class: 'btn', onclick: () => logRoutine(r) }, `Log all ${targetText()}`),
-          h('button', { type: 'button', class: 'btn', 'aria-label': `Edit ${r.name}`, onclick: () => routineSheet(r) }, 'Edit')));
-    }),
-    missing && h('button', { type: 'button', class: 'btn btn-block more', onclick: addStarters }, 'Add starter workouts'));
+/* ---------- Splits tab ----------
+   A list of splits. Tap one to see its workouts, add more, edit them or use that split.
+   The split in use is the one the Start page shows, with the next workout in the cycle marked. */
+let openSplit = null;            // the split shown in the Splits tab, or null for the list of splits
+const activeSplit = () => S.splits.find(sp => sp.id === S.activeSplit) || S.splits[0];
+const splitRoutines = id => S.routines.filter(r => r.splitId === id);
+const splitDone = id => { const ids = new Set(splitRoutines(id).map(r => r.id)); return S.workouts.filter(w => ids.has(w.routineId)).length; };
+/* The workout after the one done most recently in this split, going back to the first after the last. */
+function nextUp(id) {
+  const list = splitRoutines(id);
+  if (!list.length) return null;
+  const ids = new Set(list.map(r => r.id));
+  let last = null;
+  for (const w of S.workouts) if (ids.has(w.routineId) && (!last || w.date > last.date || (w.date === last.date && w.at > last.at))) last = w;
+  if (!last) return list[0];
+  return list[(list.findIndex(r => r.id === last.routineId) + 1) % list.length];
 }
+function useSplit(id) {
+  const sp = S.splits.find(x => x.id === id);
+  if (!sp || S.activeSplit === id) return;
+  const before = S.activeSplit;
+  S.activeSplit = id;
+  save(); refresh();
+  toast(`Now using ${sp.name}.`, { undo: () => { S.activeSplit = before; save(); refresh(); } });
+}
+function renderRoutines() {
+  const sp = openSplit && S.splits.find(x => x.id === openSplit);
+  if (!sp) { openSplit = null; renderSplitList(); return; }
+  const list = splitRoutines(sp.id), using = sp.id === activeSplit().id;
+  const missing = STARTERS.some(([name]) => !list.some(r => sameName(r.name, name)));
+  fill($('#routines-body'),
+    h('div', { class: 'title-row' },
+      h('h1', { class: 'title split-title', text: sp.name }),
+      h('button', { type: 'button', class: 'btn btn-small', onclick: () => { openSplit = null; renderRoutines(); $('#routines-body').scrollTop = 0; } }, 'Back')),
+    h('p', { class: 'muted split-sub', text: `${using ? 'Using this split. ' : ''}${count(list.length, 'workout')}${list.length ? `, done ${count(splitDone(sp.id), 'time')}` : ''}.` }),
+    h('div', { class: 'split-actions' },
+      !using && h('button', { type: 'button', class: 'btn btn-primary', onclick: () => useSplit(sp.id) }, 'Use this split'),
+      h('button', { type: 'button', class: 'btn', onclick: () => routineSheet(null, null, sp.id) }, 'Add workout'),
+      h('button', { type: 'button', class: 'btn', onclick: () => splitSheet(sp) }, 'Edit split')),
+    list.length
+      ? list.map((r, i) => {
+          const running = !!session && session.routineId === r.id;
+          return h('section', { class: 'routine' },
+            h('div', { class: 'day-head' }, h('h2', { text: r.name }),
+              list.length > 1 && h('span', { class: 'head-tools' },
+                h('button', { type: 'button', class: 'icon-btn move', 'aria-label': `Move ${r.name} up`, disabled: i === 0, onclick: () => moveRoutine(r, -1) }, icon('up')),
+                h('button', { type: 'button', class: 'icon-btn move', 'aria-label': `Move ${r.name} down`, disabled: i === list.length - 1, onclick: () => moveRoutine(r, 1) }, icon('down')))),
+            h('p', { class: 'muted plan-count', text: timesDone(r.id) ? `Done ${count(timesDone(r.id), 'time')}, last ${whenText(lastDone(r.id))}` : 'Not done yet' }),
+            typeGroups(r.items),
+            h('div', { class: 'routine-actions' },
+              h('button', { type: 'button', class: 'btn btn-primary', onclick: () => (running ? show('log') : startWorkout(r)) }, running ? 'Resume workout' : 'Start workout'),
+              h('button', { type: 'button', class: 'btn', onclick: () => logRoutine(r) }, `Log all ${targetText()}`),
+              h('button', { type: 'button', class: 'btn', 'aria-label': `Edit ${r.name}`, onclick: () => routineSheet(r) }, 'Edit')));
+        })
+      : emptyState('No workouts yet', 'Add the workouts in this split in the order you do them. Start marks the next one up.', 'Add workout', () => routineSheet(null, null, sp.id)),
+    list.length > 0 && h('button', { type: 'button', class: 'btn btn-block more', onclick: () => routineSheet(null, null, sp.id) }, 'Add workout'),
+    missing && list.length < 2 && h('button', { type: 'button', class: 'btn btn-block more', onclick: () => addStarters(sp.id) }, 'Add starter workouts'));
+}
+function renderSplitList() {
+  const cur = activeSplit();
+  fill($('#routines-body'),
+    h('div', { class: 'title-row' },
+      h('h1', { class: 'title', text: 'Splits' }),
+      h('button', { type: 'button', class: 'btn btn-small', onclick: () => splitSheet(null) }, 'New split')),
+    h('div', { class: 'start-list' }, S.splits.map(sp => {
+      const list = splitRoutines(sp.id), next = list.length > 1 ? nextUp(sp.id) : null, n = splitDone(sp.id);
+      return h('button', {
+        type: 'button', class: `start-row${sp === cur ? ' is-next' : ''}`, 'aria-label': `${sp.name}${sp === cur ? ', in use' : ''}, ${count(list.length, 'workout')}. Open`,
+        onclick: () => { openSplit = sp.id; renderRoutines(); $('#routines-body').scrollTop = 0; },
+      },
+        h('span', { class: 'start-main' },
+          sp === cur && h('span', { class: 'next-tag', text: 'Using now' }),
+          h('span', { class: 'start-name', text: sp.name }),
+          h('span', { class: 'row-sub', text: `${count(list.length, 'workout')}${next ? `, next up ${next.name}` : ''}` })),
+        h('span', { class: 'start-count' }, h('b', { text: String(n) }), h('small', { text: n === 1 ? 'time done' : 'times done' })));
+    })),
+    h('p', { class: 'muted split-help', text: 'A split is a set of workouts you cycle through. Start shows the split you are using, with the next workout marked.' }));
+}
+/* Pick the split to use, from the Start page. */
+function splitPicker() {
+  const cur = activeSplit();
+  const sheet = openSheet({
+    title: 'Pick a split',
+    content: [
+      h('div', { class: 'start-list' }, S.splits.map(sp => h('button', {
+        type: 'button', class: `start-row split-choice${sp === cur ? ' is-next' : ''}`, 'aria-pressed': String(sp === cur),
+        onclick: () => { sheet.close(); useSplit(sp.id); },
+      },
+        h('span', { class: 'start-main' },
+          h('span', { class: 'start-name', text: sp.name }),
+          h('span', { class: 'row-sub', text: count(splitRoutines(sp.id).length, 'workout') })),
+        sp === cur && h('span', { class: 'mark split-on' }, icon('check', 16))))),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'btn btn-block', onclick: () => { sheet.close(); splitSheet(null); } }, 'New split'),
+        h('button', { type: 'button', class: 'btn btn-block', onclick: () => { sheet.close(); openSplit = null; show('routines'); } }, 'Manage splits')),
+    ],
+  });
+}
+/* Make a split, or rename or delete one. */
+function splitSheet(sp) {
+  const nameIn = h('input', { id: `split-name-${++seq}`, class: 'input', type: 'text', maxlength: '40', autocomplete: 'off', autocapitalize: 'words', placeholder: 'Winter bulk', enterkeyhint: 'done' });
+  nameIn.value = sp ? sp.name : '';
+  nameIn.addEventListener('input', () => { nameIn.removeAttribute('aria-invalid'); nameIn.closest('.field').querySelector('.field-err').textContent = ''; });
+  const useIn = h('input', { type: 'checkbox', class: 'check-in', id: `split-use-${seq}` });
+  useIn.checked = true;
+  const sheet = openSheet({
+    title: sp ? 'Edit split' : 'New split',
+    onSubmit() {
+      const name = cleanText(nameIn.value, 40);
+      if (!name) { fieldError(nameIn, 'Give the split a name.'); return; }
+      if (S.splits.some(x => x !== sp && sameName(x.name, name))) { fieldError(nameIn, 'You already have a split with that name.'); return; }
+      sheet.close();
+      if (sp) { sp.name = name; save(); refresh(); toast('Saved changes.'); return; }
+      const before = { splits: S.splits.slice(), activeSplit: S.activeSplit, openSplit };
+      const fresh = { id: uid(), name, createdAt: Date.now() };
+      S.splits.push(fresh);
+      if (useIn.checked) S.activeSplit = fresh.id;
+      openSplit = fresh.id;
+      save();
+      if (active === 'routines') refresh(); else show('routines');
+      $('#routines-body').scrollTop = 0;
+      toast(`Made ${name}. Add its workouts next.`, { undo: () => { S.splits = before.splits; S.activeSplit = before.activeSplit; openSplit = before.openSplit; fixSplits(S); save(); refresh(); } });
+    },
+    content: [
+      h('div', { class: 'form' },
+        field('Split name', nameIn),
+        !sp && h('label', { class: 'check-row', for: useIn.id }, useIn, h('span', { text: 'Use this split on Start' }))),
+      h('div', { class: 'actions' },
+        h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, sp ? 'Save changes' : 'Make split'),
+        sp && S.splits.length > 1 && h('button', { type: 'button', class: 'btn btn-danger btn-block', onclick: () => { sheet.close(); deleteSplitSheet(sp); } }, 'Delete split')),
+    ],
+  });
+  if (!sp) setTimeout(() => nameIn.focus(), 300);
+}
+function deleteSplitSheet(sp) {
+  const list = splitRoutines(sp.id);
+  const sheet = openSheet({
+    title: `Delete ${sp.name}?`,
+    content: h('div', { class: 'stack' },
+      h('p', { text: list.length ? `This deletes the split and its ${count(list.length, 'workout')}. Everything you logged stays in History.` : 'This split has no workouts.' }),
+      h('button', { type: 'button', class: 'btn btn-block btn-danger', onclick: () => {
+        sheet.close();
+        const before = { splits: S.splits.slice(), routines: S.routines.slice(), activeSplit: S.activeSplit };
+        const ids = new Set(list.map(r => r.id));
+        S.splits = S.splits.filter(x => x.id !== sp.id);
+        S.routines = S.routines.filter(r => !ids.has(r.id));
+        fixSplits(S);
+        openSplit = null;
+        save(); refresh();
+        toast(`Deleted ${sp.name}.`, { undo: () => { Object.assign(S, before); fixSplits(S); save(); refresh(); } });
+      } }, 'Delete split'),
+      h('button', { type: 'button', class: 'btn btn-block', onclick: () => sheet.close() }, 'Keep it')),
+  });
+}
+/* Swap a workout with the one before or after it in the same split. */
 function moveRoutine(r, dir) {
-  const i = S.routines.indexOf(r), j = i + dir;
-  if (i < 0 || j < 0 || j >= S.routines.length) return;
+  const list = splitRoutines(r.splitId), k = list.indexOf(r), other = list[k + dir];
+  if (k < 0 || !other) return;
+  const i = S.routines.indexOf(r), j = S.routines.indexOf(other);
   [S.routines[i], S.routines[j]] = [S.routines[j], S.routines[i]];
   save(); refresh();
 }
@@ -1900,8 +2077,10 @@ function logRoutine(r) {
 }
 
 /* Create or edit a routine. seed is a list of items to start from. */
-function routineSheet(routine, seed) {
-  const draft = routine ? clone(routine) : { id: uid(), name: '', items: clone(seed || []), createdAt: Date.now() };
+function routineSheet(routine, seed, splitId) {
+  const draft = routine ? clone(routine) : { id: uid(), name: '', items: clone(seed || []), createdAt: Date.now(), splitId: S.splits.some(sp => sp.id === splitId) ? splitId : activeSplit().id };
+  const splitIn = S.splits.length > 1 ? h('select', { id: `routine-split-${seq + 1}`, class: 'input select-in' }, S.splits.map(sp => h('option', { value: sp.id, text: sp.name }))) : null;
+  if (splitIn) splitIn.value = draft.splitId;
   const nameIn = h('input', { id: `routine-name-${++seq}`, class: 'input', type: 'text', maxlength: '60', autocomplete: 'off', autocapitalize: 'words', placeholder: 'Push day' });
   nameIn.value = draft.name;
   nameIn.addEventListener('input', () => { nameIn.removeAttribute('aria-invalid'); nameIn.closest('.field').querySelector('.field-err').textContent = ''; });
@@ -1926,26 +2105,30 @@ function routineSheet(routine, seed) {
   }
   drawItems();
   const sheet = openSheet({
-    title: routine ? 'Edit routine' : 'New routine',
+    title: routine ? 'Edit workout' : 'New workout',
     onSubmit() {
       const name = cleanText(nameIn.value, 60);
-      if (!name) { fieldError(nameIn, 'Give the routine a name.'); return; }
+      if (!name) { fieldError(nameIn, 'Give the workout a name.'); return; }
       if (!draft.items.length) { itemsErr.textContent = 'Add at least one exercise.'; return; }
       draft.name = name;
       draft.updatedAt = Date.now();
+      if (splitIn && S.splits.some(sp => sp.id === splitIn.value)) draft.splitId = splitIn.value;
       const i = S.routines.findIndex(r => r.id === draft.id);
       if (i >= 0) S.routines[i] = draft; else S.routines.push(draft);
+      fixSplits(S);
       save(); sheet.close(); refresh();
-      toast(routine ? 'Saved changes.' : `Saved ${name} to Routines.`);
+      const where = (S.splits.find(sp => sp.id === draft.splitId) || activeSplit()).name;
+      toast(routine ? (routine.splitId !== draft.splitId ? `Moved ${name} to ${where}.` : 'Saved changes.') : `Saved ${name} to ${where}.`);
     },
     content: [
-      field('Routine name', nameIn),
+      field('Workout name', nameIn),
+      splitIn && field('Split', splitIn),
       h('h3', { class: 'sub', text: 'Exercises' }),
       itemsBox, itemsErr,
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'btn btn-block', onclick: () => itemSheet(null, item => { draft.items.push(item); drawItems(); }) }, 'Add exercise'),
-        h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Save routine'),
-        routine && h('button', { type: 'button', class: 'btn btn-danger btn-block', onclick: () => { sheet.close(); deleteRoutine(routine.id); } }, 'Delete routine')),
+        h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Save workout'),
+        routine && h('button', { type: 'button', class: 'btn btn-danger btn-block', onclick: () => { sheet.close(); deleteRoutine(routine.id); } }, 'Delete workout')),
     ],
   });
   if (!routine) setTimeout(() => nameIn.focus(), 300);
@@ -1963,7 +2146,7 @@ function itemSheet(item, onSave, onRemove) {
     },
     content: [form.el, h('div', { class: 'actions' },
       h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, item ? 'Save exercise' : 'Add exercise'),
-      item && h('button', { type: 'button', class: 'btn btn-danger btn-block', onclick: () => { sheet.close(); onRemove(); } }, 'Remove from routine'))],
+      item && h('button', { type: 'button', class: 'btn btn-danger btn-block', onclick: () => { sheet.close(); onRemove(); } }, 'Remove from workout'))],
   });
 }
 function deleteRoutine(id) {
@@ -2146,7 +2329,7 @@ function daySheet(date) {
         const now = Date.now();
         addEntries(list.map((e, i) => ({ id: uid(), date: logDate, createdAt: now + i, ...toItem(e) })), `Logged ${count(list.length, 'entry', 'entries')} ${targetText()}.`);
       } }, `Log this again ${targetText()}`),
-      h('button', { type: 'button', class: 'btn btn-block', onclick: () => { sheet.close(); routineSheet(null, list.map(toItem)); } }, 'Save as routine'),
+      h('button', { type: 'button', class: 'btn btn-block', onclick: () => { sheet.close(); routineSheet(null, list.map(toItem)); } }, 'Save as workout'),
       h('button', { type: 'button', class: 'btn btn-block btn-danger', onclick: () => { sheet.close(); removeEntries(list.map(e => e.id), `Deleted ${fmtDate(date)}.`); } }, 'Delete this day')),
   });
 }
@@ -2209,7 +2392,7 @@ function renderSettings() {
 
     h('h2', { class: 'sub', text: 'Delete' }),
     h('button', { type: 'button', class: 'btn btn-block btn-danger', onclick: deleteAllSheet }, 'Delete all data'),
-    h('p', { class: 'muted about', text: 'Workout Log 1.5. Everything stays on this device.' }));
+    h('p', { class: 'muted about', text: 'Workout Log 1.6. Everything stays on this device.' }));
 }
 
 function removeType(name) {
@@ -2248,7 +2431,7 @@ function typeSheet() {
 }
 
 function exportBackup() {
-  const payload = { app: 'workout-log', version: 1, exportedAt: new Date().toISOString(), entries: S.entries, routines: S.routines, workouts: S.workouts, types: S.types, settings: S.settings, events: S.events, meals: S.meals, calGoals: S.calGoals, weights: S.weights, mealPresets: S.mealPresets };
+  const payload = { app: 'workout-log', version: 1, exportedAt: new Date().toISOString(), entries: S.entries, routines: S.routines, workouts: S.workouts, types: S.types, settings: S.settings, events: S.events, meals: S.meals, calGoals: S.calGoals, weights: S.weights, mealPresets: S.mealPresets, splits: S.splits, activeSplit: S.activeSplit };
   const json = JSON.stringify(payload, null, 2);
   const name = `workout-log-${today()}.json`;
   const done = () => { S.settings.lastBackup = Date.now(); save(); if (active === 'settings') renderSettings(); toast('Backup exported.', { force: true }); };
@@ -2281,6 +2464,7 @@ function importBackup(file) {
     /* A backup made before 1.4 knows nothing about the schedule or calories, so it must not wipe them. */
     /* Older backups leave out parts added later (schedule and calories in 1.4, weight and preset meals in 1.5). Those parts stay as they are. */
     const missing = EXTRA_KEYS.filter(k => !raw || Array.isArray(raw) || !Array.isArray(raw[k]));
+    if (!raw || Array.isArray(raw) || !Array.isArray(raw.splits)) missing.push('splits');      // from before 1.6: no splits
     const hasExtras = missing.length < EXTRA_KEYS.length;
     const isEmpty = st => !st.entries.length && !st.routines.length && !st.events.length && !st.meals.length && !st.weights.length;
     if (isEmpty(incoming)) { toast('Nothing to import in that file.'); return; }
@@ -2301,7 +2485,7 @@ function applyImport(incoming, replace, missing) {
   const before = clone(S);
   let message;
   if (replace) {
-    for (const k of missing) incoming[k] = S[k];
+    for (const k of missing) if (EXTRA_KEYS.includes(k)) incoming[k] = S[k];
     S = incoming;
     session = null; saveSession();
     message = `Imported. This device now has ${dataSummary(S)}.`;
@@ -2310,10 +2494,15 @@ function applyImport(incoming, replace, missing) {
     S.workouts.push(...incoming.workouts.filter(w => !have.has(w.id)));
     const entries = incoming.entries.filter(e => !have.has(e.id));
     const routines = incoming.routines.filter(r => !have.has(r.id));
+    /* New workouts keep their split. From a backup with no splits, they join the split in use. */
+    const splitIds = new Set(S.splits.map(sp => sp.id));
+    if (missing.includes('splits')) for (const r of routines) r.splitId = S.activeSplit;
+    else S.splits.push(...incoming.splits.filter(sp => !splitIds.has(sp.id) && routines.some(r => r.splitId === sp.id)));
     const events = incoming.events.filter(e => !have.has(e.id));
     const meals = incoming.meals.filter(m => !have.has(m.id));
     S.entries.push(...entries);
     S.routines.push(...routines);
+    fixSplits(S);
     S.events.push(...events);
     S.meals.push(...meals);
     S.calGoals = normGoals([...incoming.calGoals, ...S.calGoals]);       // on the same date, the goal already on this device wins
@@ -2323,7 +2512,7 @@ function applyImport(incoming, replace, missing) {
     if (!S.mealPresets.some(Boolean)) S.mealPresets = incoming.mealPresets;
     for (const t of incoming.types) if (!S.types.some(x => sameName(x.name, t.name))) S.types.push(t);
     const skipped = incoming.entries.length - entries.length;
-    message = `Added ${count(entries.length, 'entry', 'entries')}, ${count(routines.length, 'routine')}, ${count(events.length, 'event')}, ${count(meals.length, 'meal')} and ${count(weighs.length, 'weigh-in')}.${skipped ? ` ${count(skipped, 'entry was', 'entries were')} already here.` : ''}`;
+    message = `Added ${count(entries.length, 'entry', 'entries')}, ${count(routines.length, 'workout')}, ${count(events.length, 'event')}, ${count(meals.length, 'meal')} and ${count(weighs.length, 'weigh-in')}.${skipped ? ` ${count(skipped, 'entry was', 'entries were')} already here.` : ''}`;
   }
   save(); afterDataChange();
   toast(message, { undo: () => { S = before; save(); afterDataChange(); } });
@@ -2377,7 +2566,8 @@ function renderHome() {
     : next ? `Next: ${next.title}, ${daysAgo(next.date) === -1 ? 'tomorrow' : fmtDate(next.date)}`
     : 'Nothing scheduled';
   const lastDay = S.entries.reduce((max, e) => (e.date > max ? e.date : max), '');
-  const workText = session ? `In progress: ${session.name}` : lastDay ? `Last workout ${whenText(lastDay)}` : 'No workouts yet';
+  const upNext = splitRoutines(activeSplit().id).length > 1 ? nextUp(activeSplit().id) : null;
+  const workText = session ? `In progress: ${session.name}` : upNext ? `Next up: ${upNext.name}` : lastDay ? `Last workout ${whenText(lastDay)}` : 'No workouts yet';
   const goal = goalFor(t), run = calStats().run;
   const calText = goal ? `${fmtNum(dayTotal(t), 0)} of ${fmtNum(goal, 0)} today${run ? `, ${streakText(run)}` : ''}` : 'Set a daily goal to start';
   const card = (name, label, text, ico) => h('button', { type: 'button', class: 'home-card', onclick: () => go(name) },
@@ -3065,6 +3255,7 @@ function refresh() {
 function afterDataChange() { Timer.drawPresets(); Timer.render(true); logForm.sync(); refresh(); }
 function show(tab) {
   if (tab === 'start') pickOpen = false;       // the Start tab always opens on its big button
+  if (tab === 'routines' && active === 'routines' && section === 'workout') openSplit = null;      // tapping Splits again goes back to the list
   active = tab;
   for (const name of ['start', 'log', 'routines', 'history', 'settings']) $(`#view-${name}`).hidden = name !== tab;
   for (const btn of $('#tabs').children) {
